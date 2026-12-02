@@ -1,0 +1,2 @@
+ALTER TABLE cursos
+ADD COLUMN IF NOT EXISTS informe_resultados TEXT NULL;

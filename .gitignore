@@ -1,0 +1,18 @@
+# Maven / Java
+target/
+*.class
+*.war
+*.ear
+hs_err_pid*
+
+# Datos locales / volúmenes Docker
+data/
+
+# IDEs / Sistema
+.idea/
+*.iml
+.vscode/
+.DS_Store
+*.swp
+*.log
+/tmp/

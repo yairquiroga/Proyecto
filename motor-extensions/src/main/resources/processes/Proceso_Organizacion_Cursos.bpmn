@@ -1,0 +1,343 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+                  xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+                  xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xmlns:flowable="http://flowable.org/bpmn"
+                  id="Definitions_Cursos"
+                  targetNamespace="https://unrc.edu.ar/bpmn/cursos">
+
+  <bpmn:message id="Msg_sol" name="Solicitud de curso" />
+  <bpmn:message id="Msg_acepta" name="Aceptacion" />
+  <bpmn:message id="Msg_rechaza" name="Rechazo" />
+  <bpmn:message id="Msg_mod" name="Solicitud de modificaciones" />
+  <bpmn:message id="Msg_nom" name="Nomina de participantes" />
+  <bpmn:message id="Msg_cancel" name="Cancelacion" />
+  <bpmn:error id="Err_SinAulas" name="SinAulasDisponibles" errorCode="SIN_AULAS_DISPONIBLES" />
+
+  <bpmn:process id="Process_Curso" name="Organizar curso de capacitación" isExecutable="true">
+    <bpmn:extensionElements>
+      <flowable:executionListener event="end" class="ar.edu.unrc.cursos.listeners.ActualizarEstadoCursoExecutionListener" />
+    </bpmn:extensionElements>
+
+    <!-- Inicio y Evaluación de Viabilidad -->
+    <bpmn:startEvent id="Inicio" name="Solicitud recibida">
+      <bpmn:extensionElements>
+        <flowable:executionListener event="start" expression="${execution.setVariable('duracionRecordatorio', execution.getVariable('duracionRecordatorio') != null ? duracionRecordatorio : 'P5D')}" />
+      </bpmn:extensionElements>
+    </bpmn:startEvent>
+
+    <bpmn:serviceTask id="ContarCursos" name="Contar cursos en desarrollo"
+                      flowable:class="ar.edu.unrc.cursos.delegates.ContarCursosEnDesarrolloDelegate" />
+
+    <bpmn:serviceTask id="EvaluarViabilidad" name="Evaluar Viabilidad" flowable:type="dmn">
+      <bpmn:extensionElements>
+        <flowable:field name="decisionTableReferenceKey"><flowable:string>Decision_Viabilidad</flowable:string></flowable:field>
+        <flowable:field name="decisionTaskThrowErrorOnNoHits"><flowable:string>false</flowable:string></flowable:field>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+
+    <bpmn:exclusiveGateway id="GatewayViable" name="¿Es viable?" />
+
+    <bpmn:serviceTask id="NotificarNoViable" name="Notificar Decisión"
+                      flowable:class="ar.edu.unrc.cursos.delegates.NotificarEmpresaDelegate">
+      <bpmn:extensionElements>
+        <flowable:field name="tipoNotificacion"><flowable:string>NO_VIABLE</flowable:string></flowable:field>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="FinNoViable" name="Solicitud no viable" />
+
+    <!-- Acuerdo y Negociación -->
+    <bpmn:userTask id="Propuesta" name="Registrar y Elaborar propuesta" flowable:assignee="jefe_admin">
+      <bpmn:extensionElements>
+        <flowable:executionListener event="start" expression="${execution.setVariable('recordatorios', 0)}" />
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+
+    <bpmn:serviceTask id="EnviarPropuesta" name="Enviar propuesta"
+                      flowable:class="ar.edu.unrc.cursos.delegates.NotificarEmpresaDelegate">
+      <bpmn:extensionElements>
+        <flowable:field name="tipoNotificacion"><flowable:string>PROPUESTA</flowable:string></flowable:field>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+
+    <bpmn:eventBasedGateway id="Esperar" name="Esperar respuesta" />
+
+    <bpmn:intermediateCatchEvent id="Aceptar" name="Aceptación">
+      <bpmn:messageEventDefinition messageRef="Msg_acepta" />
+    </bpmn:intermediateCatchEvent>
+
+    <bpmn:intermediateCatchEvent id="Rechazar" name="Rechazo">
+      <bpmn:messageEventDefinition messageRef="Msg_rechaza" />
+    </bpmn:intermediateCatchEvent>
+
+    <bpmn:intermediateCatchEvent id="Modificar" name="Modificaciones">
+      <bpmn:messageEventDefinition messageRef="Msg_mod" />
+    </bpmn:intermediateCatchEvent>
+
+    <bpmn:intermediateCatchEvent id="Plazo" name="Plazo respuesta">
+      <bpmn:timerEventDefinition>
+        <bpmn:timeDuration>${duracionRecordatorio}</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:intermediateCatchEvent>
+
+    <bpmn:exclusiveGateway id="Limite" name="¿Se enviaron 2 recordatorios?" />
+
+    <bpmn:serviceTask id="Recordatorio" name="Enviar recordatorio"
+                      flowable:class="ar.edu.unrc.cursos.delegates.NotificarEmpresaDelegate">
+      <bpmn:extensionElements>
+        <flowable:field name="tipoNotificacion"><flowable:string>RECORDATORIO</flowable:string></flowable:field>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+
+    <bpmn:userTask id="Revisar" name="Revisar propuesta" flowable:assignee="jefe_admin">
+      <bpmn:extensionElements>
+        <flowable:executionListener event="end" expression="${execution.setVariable('recordatorios', 0)}" />
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+
+    <bpmn:userTask id="Archivar" name="Archivar solicitud" flowable:assignee="jefe_admin" />
+    <bpmn:endEvent id="FinSinCurso" name="Solicitud cerrada" />
+
+    <!-- Habilitar Acceso Empresa -->
+    <bpmn:serviceTask id="HabilitarAcceso" name="Habilitar acceso de la empresa"
+                      flowable:class="ar.edu.unrc.cursos.delegates.HabilitarAccesoEmpresaDelegate" />
+
+    <!-- Subproceso Preparar Curso -->
+    <bpmn:subProcess id="Preparar" name="Preparar curso">
+      <bpmn:extensionElements>
+        <flowable:executionListener event="start" expression="${execution.setVariable('pasajeCancelado', false)}" />
+      </bpmn:extensionElements>
+      <bpmn:startEvent id="SubInicio" />
+      <bpmn:parallelGateway id="ParInicio" />
+
+      <!-- Rama 1: Inscripciones -->
+      <bpmn:receiveTask id="Nomina" name="Recibir nómina" messageRef="Msg_nom" />
+      <bpmn:userTask id="Lista" name="Confeccionar lista definitiva">
+        <bpmn:extensionElements>
+          <flowable:taskListener event="create" class="ar.edu.unrc.cursos.listeners.AsignarListaDefinitivaTaskListener" />
+        </bpmn:extensionElements>
+      </bpmn:userTask>
+
+      <!-- Rama 2: Materiales -->
+      <bpmn:userTask id="Material" name="Preparar materiales" flowable:candidateGroups="Administracion" />
+
+      <!-- Rama 3: Recursos -->
+      <bpmn:userTask id="EvaluarRecursos" name="Evaluar Recursos" flowable:candidateGroups="Administracion">
+        <bpmn:extensionElements>
+          <flowable:executionListener event="start" expression="${execution.setVariable('requiereAula', execution.getVariable('requiereAula') != null ? requiereAula : true)}" />
+          <flowable:executionListener event="start" expression="${execution.setVariable('requierePlataforma', execution.getVariable('requierePlataforma') != null ? requierePlataforma : false)}" />
+          <flowable:executionListener event="start" expression="${execution.setVariable('requiereEquipamiento', execution.getVariable('requiereEquipamiento') != null ? requiereEquipamiento : false)}" />
+        </bpmn:extensionElements>
+      </bpmn:userTask>
+      <bpmn:inclusiveGateway id="OrInicio" />
+
+      <bpmn:serviceTask id="Aula" name="Reservar aula"
+                        flowable:class="ar.edu.unrc.cursos.delegates.ReservarAulaDelegate" />
+      <bpmn:boundaryEvent id="CompAulaBound" cancelActivity="false" attachedToRef="Aula">
+        <bpmn:compensateEventDefinition />
+      </bpmn:boundaryEvent>
+      <bpmn:serviceTask id="LiberarAula" name="Liberar Aula" isForCompensation="true"
+                        flowable:class="ar.edu.unrc.cursos.delegates.LiberarAulaDelegate" />
+
+      <bpmn:userTask id="Virtual" name="Solicitar Aula Virtual" flowable:candidateGroups="Administracion" />
+      <bpmn:boundaryEvent id="CompVirtualBound" cancelActivity="false" attachedToRef="Virtual">
+        <bpmn:compensateEventDefinition />
+      </bpmn:boundaryEvent>
+
+      <bpmn:serviceTask id="LiberarVirtual" name="Liberar Aula Virtual" isForCompensation="true"
+                        flowable:class="ar.edu.unrc.cursos.delegates.LiberarAulaVirtualDelegate" />
+
+      <bpmn:userTask id="Equipo" name="Contratar equipamiento" flowable:candidateGroups="Administracion" />
+      <bpmn:boundaryEvent id="CompEquipoBound" cancelActivity="false" attachedToRef="Equipo">
+        <bpmn:compensateEventDefinition />
+      </bpmn:boundaryEvent>
+
+      <bpmn:userTask id="LiberarEquipo" name="Liberar Equipamiento" isForCompensation="true" flowable:candidateGroups="Administracion" />
+
+      <bpmn:inclusiveGateway id="OrFin" />
+      <bpmn:parallelGateway id="ParFin" />
+      <bpmn:endEvent id="SubFin">
+        <bpmn:terminateEventDefinition />
+      </bpmn:endEvent>
+
+      <!-- Event Subprocess: Cancelación con compensación explícita (según ejemplo de cátedra) -->
+      <bpmn:subProcess id="SubCancelacion" name="Cancelación" triggeredByEvent="true">
+        <bpmn:startEvent id="InicioCancelacion" name="Recibir Cancelación" isInterrupting="true">
+          <bpmn:extensionElements>
+            <flowable:executionListener event="end" expression="${execution.setVariable('resultadoFinal', 'cancelado')}" />
+          </bpmn:extensionElements>
+          <bpmn:messageEventDefinition messageRef="Msg_cancel" />
+        </bpmn:startEvent>
+        <bpmn:intermediateThrowEvent id="CompensarAula">
+          <bpmn:compensateEventDefinition activityRef="Aula" />
+        </bpmn:intermediateThrowEvent>
+        <bpmn:intermediateThrowEvent id="CompensarVirtual">
+          <bpmn:compensateEventDefinition activityRef="Virtual" />
+        </bpmn:intermediateThrowEvent>
+        <bpmn:intermediateThrowEvent id="CompensarEquipo">
+          <bpmn:compensateEventDefinition activityRef="Equipo" />
+        </bpmn:intermediateThrowEvent>
+        <bpmn:scriptTask id="CambiarVariableCancelado" name="Cambiar la variable" scriptFormat="groovy" flowable:autoStoreVariables="false">
+          <bpmn:script><![CDATA[execution.setVariable("pasajeCancelado", true)]]></bpmn:script>
+        </bpmn:scriptTask>
+        <bpmn:userTask id="PausaVerificarCancelacion" name="Dejar una actividad User para que pare" flowable:candidateGroups="Administracion" />
+        <bpmn:endEvent id="FinSubCancelacion" />
+        <bpmn:sequenceFlow id="sc1" sourceRef="InicioCancelacion" targetRef="CompensarAula" />
+        <bpmn:sequenceFlow id="sc2" sourceRef="CompensarAula" targetRef="CompensarVirtual" />
+        <bpmn:sequenceFlow id="sc3" sourceRef="CompensarVirtual" targetRef="CompensarEquipo" />
+        <bpmn:sequenceFlow id="sc4" sourceRef="CompensarEquipo" targetRef="CambiarVariableCancelado" />
+        <bpmn:sequenceFlow id="sc5" sourceRef="CambiarVariableCancelado" targetRef="PausaVerificarCancelacion" />
+        <bpmn:sequenceFlow id="sc6" sourceRef="PausaVerificarCancelacion" targetRef="FinSubCancelacion" />
+      </bpmn:subProcess>
+
+
+      <!-- Flujos internos Subproceso -->
+      <bpmn:sequenceFlow id="s1" sourceRef="SubInicio" targetRef="ParInicio" />
+      <bpmn:sequenceFlow id="s2" sourceRef="ParInicio" targetRef="Nomina" />
+      <bpmn:sequenceFlow id="s3" sourceRef="Nomina" targetRef="Lista" />
+      <bpmn:sequenceFlow id="s4" sourceRef="Lista" targetRef="ParFin" />
+      <bpmn:sequenceFlow id="s5" sourceRef="ParInicio" targetRef="Material" />
+      <bpmn:sequenceFlow id="s6" sourceRef="Material" targetRef="ParFin" />
+      <bpmn:sequenceFlow id="s7" sourceRef="ParInicio" targetRef="EvaluarRecursos" />
+      <bpmn:sequenceFlow id="s8" sourceRef="EvaluarRecursos" targetRef="OrInicio" />
+      <bpmn:sequenceFlow id="or0" sourceRef="OrInicio" targetRef="Aula">
+        <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${requiereAula == true}</bpmn:conditionExpression>
+      </bpmn:sequenceFlow>
+      <bpmn:sequenceFlow id="or1" sourceRef="OrInicio" targetRef="Virtual">
+        <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${requierePlataforma == true}</bpmn:conditionExpression>
+      </bpmn:sequenceFlow>
+      <bpmn:sequenceFlow id="or2" sourceRef="OrInicio" targetRef="Equipo">
+        <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${requiereEquipamiento == true}</bpmn:conditionExpression>
+      </bpmn:sequenceFlow>
+      <bpmn:sequenceFlow id="oj0" sourceRef="Aula" targetRef="OrFin" />
+      <bpmn:sequenceFlow id="oj1" sourceRef="Virtual" targetRef="OrFin" />
+      <bpmn:sequenceFlow id="oj2" sourceRef="Equipo" targetRef="OrFin" />
+      <bpmn:sequenceFlow id="s9" sourceRef="OrFin" targetRef="ParFin" />
+      <bpmn:sequenceFlow id="s10" sourceRef="ParFin" targetRef="SubFin" />
+            <bpmn:endEvent id="FinErrorAula">
+        <bpmn:extensionElements>
+          <flowable:executionListener event="start" expression="${execution.setVariable('resultadoFinal', 'cancelado')}" />
+        </bpmn:extensionElements>
+        <bpmn:errorEventDefinition errorRef="Err_SinAulas" />
+      </bpmn:endEvent>
+
+          </bpmn:subProcess>
+
+
+
+
+        <bpmn:boundaryEvent id="BoundaryErrorPreparar" attachedToRef="Preparar">
+      <bpmn:errorEventDefinition errorRef="Err_SinAulas" />
+    </bpmn:boundaryEvent>
+    <bpmn:serviceTask id="NotificarCierre" name="Notificar Cierre"
+                      flowable:class="ar.edu.unrc.cursos.delegates.NotificarEmpresaDelegate">
+      <bpmn:extensionElements>
+        <flowable:field name="tipoNotificacion"><flowable:string>CANCELACION</flowable:string></flowable:field>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="FinCancelado" name="Curso cancelado" />
+
+    <!-- Confirmación, Docentes e Informe Final -->
+    <bpmn:serviceTask id="Confirmar" name="Enviar confirmación"
+                      flowable:class="ar.edu.unrc.cursos.delegates.NotificarEmpresaDelegate">
+      <bpmn:extensionElements>
+        <flowable:field name="tipoNotificacion"><flowable:string>CONFIRMACION_CURSO</flowable:string></flowable:field>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+
+    <bpmn:userTask id="DefinirDocente" name="Definir Docente que desarrolla el curso" flowable:assignee="jefe_docente" />
+
+    <bpmn:intermediateCatchEvent id="Fecha" name="Fecha programada">
+      <bpmn:extensionElements>
+        <flowable:executionListener event="start" expression="${execution.setVariable('fechaCurso', execution.getVariable('modoPrueba') != true and execution.getVariable('fechaCurso') != null ? execution.getVariable('fechaCurso') : 'PT5S')}" />
+      </bpmn:extensionElements>
+      <bpmn:timerEventDefinition>
+        <bpmn:timeDate>${fechaCurso}</bpmn:timeDate>
+      </bpmn:timerEventDefinition>
+    </bpmn:intermediateCatchEvent>
+
+    <bpmn:userTask id="Dictar" name="Desarrollar curso" flowable:assignee="${docenteSeleccionado}" />
+
+    <bpmn:userTask id="Informe" name="Elaborar informe de resultados" flowable:assignee="jefe_docente" />
+
+    <bpmn:userTask id="EnviarInforme" name="Enviar informe a empresa y Archivar expediente" flowable:assignee="jefe_admin">
+      <bpmn:extensionElements>
+        <flowable:executionListener event="end" expression="${execution.setVariable('resultadoFinal', 'finalizado')}" />
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+
+    <bpmn:endEvent id="Fin" name="Liberar recursos. Curso finalizado">
+      <bpmn:compensateEventDefinition />
+    </bpmn:endEvent>
+
+    <!-- Secuencias Principales -->
+    <bpmn:sequenceFlow id="f1" sourceRef="Inicio" targetRef="ContarCursos" />
+    <bpmn:sequenceFlow id="f2" sourceRef="ContarCursos" targetRef="EvaluarViabilidad" />
+    <bpmn:sequenceFlow id="f3" sourceRef="EvaluarViabilidad" targetRef="GatewayViable" />
+    <bpmn:sequenceFlow id="f_viable" name="Sí" sourceRef="GatewayViable" targetRef="Propuesta">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${esViable == true}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="f_noviable" name="No" sourceRef="GatewayViable" targetRef="NotificarNoViable">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${esViable == false}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="f4" sourceRef="NotificarNoViable" targetRef="FinNoViable" />
+
+    <bpmn:sequenceFlow id="f5" sourceRef="Propuesta" targetRef="EnviarPropuesta" />
+    <bpmn:sequenceFlow id="f6" sourceRef="EnviarPropuesta" targetRef="Esperar" />
+
+    <bpmn:sequenceFlow id="w0" sourceRef="Esperar" targetRef="Aceptar" />
+    <bpmn:sequenceFlow id="w1" sourceRef="Esperar" targetRef="Rechazar" />
+    <bpmn:sequenceFlow id="w2" sourceRef="Esperar" targetRef="Modificar" />
+    <bpmn:sequenceFlow id="w3" sourceRef="Esperar" targetRef="Plazo" />
+
+    <bpmn:sequenceFlow id="f_mod" sourceRef="Modificar" targetRef="Revisar" />
+    <bpmn:sequenceFlow id="f_rev" sourceRef="Revisar" targetRef="EnviarPropuesta" />
+
+    <bpmn:sequenceFlow id="f_plazo" sourceRef="Plazo" targetRef="Limite" />
+    <bpmn:sequenceFlow id="f_rec_no" name="No" sourceRef="Limite" targetRef="Recordatorio">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${recordatorios &lt; 2}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="f_rec_loop" sourceRef="Recordatorio" targetRef="Esperar" />
+
+    <bpmn:sequenceFlow id="f_rec_si" name="Sí" sourceRef="Limite" targetRef="Archivar">
+      <bpmn:extensionElements>
+        <flowable:executionListener event="take" expression="${execution.setVariable('resultadoFinal', 'cerrado_sin_respuesta')}" />
+      </bpmn:extensionElements>
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${recordatorios &gt;= 2}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <bpmn:sequenceFlow id="f_rech" sourceRef="Rechazar" targetRef="Archivar">
+      <bpmn:extensionElements>
+        <flowable:executionListener event="take" expression="${execution.setVariable('resultadoFinal', 'rechazado')}" />
+      </bpmn:extensionElements>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="f_arch" sourceRef="Archivar" targetRef="FinSinCurso" />
+
+    <bpmn:sequenceFlow id="f_acep" sourceRef="Aceptar" targetRef="HabilitarAcceso" />
+    <bpmn:sequenceFlow id="f_hab" sourceRef="HabilitarAcceso" targetRef="Preparar" />
+    <bpmn:sequenceFlow id="f_prep" sourceRef="Preparar" targetRef="Gateway_Cancelado" />
+
+    <bpmn:exclusiveGateway id="Gateway_Cancelado" name="¿Canceló?" default="f_prep_no" />
+    <bpmn:sequenceFlow id="f_prep_si" name="Sí" sourceRef="Gateway_Cancelado" targetRef="NotificarCierre">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${pasajeCancelado == true}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="f_prep_no" name="No" sourceRef="Gateway_Cancelado" targetRef="Confirmar" />
+
+        <bpmn:sequenceFlow id="f_err_prep" sourceRef="BoundaryErrorPreparar" targetRef="NotificarCierre" />
+    <bpmn:sequenceFlow id="f_not_cierre" sourceRef="NotificarCierre" targetRef="FinCancelado" />
+    <bpmn:sequenceFlow id="f_conf" sourceRef="Confirmar" targetRef="DefinirDocente" />
+    <bpmn:sequenceFlow id="f_def_doc" sourceRef="DefinirDocente" targetRef="Fecha" />
+    <bpmn:sequenceFlow id="f_fecha" sourceRef="Fecha" targetRef="Dictar" />
+    <bpmn:sequenceFlow id="f_dictar" sourceRef="Dictar" targetRef="Informe" />
+    <bpmn:sequenceFlow id="f_inf" sourceRef="Informe" targetRef="EnviarInforme" />
+    <bpmn:sequenceFlow id="f_fin" sourceRef="EnviarInforme" targetRef="Fin" />
+
+    
+    <!-- Asociaciones de Compensación al nivel del proceso -->
+    <bpmn:association id="AssocAula" associationDirection="None" sourceRef="CompAulaBound" targetRef="LiberarAula" />
+    <bpmn:association id="AssocVirtual" associationDirection="None" sourceRef="CompVirtualBound" targetRef="LiberarVirtual" />
+    <bpmn:association id="AssocEquipo" associationDirection="None" sourceRef="CompEquipoBound" targetRef="LiberarEquipo" />
+  </bpmn:process>
+<bpmndi:BPMNDiagram id="Diagram_Process_Curso"><bpmndi:BPMNPlane id="Plane_Process_Curso" bpmnElement="Process_Curso"><bpmndi:BPMNShape id="DI_Inicio" bpmnElement="Inicio"><dc:Bounds x="100.00" y="1654.67" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_ContarCursos" bpmnElement="ContarCursos"><dc:Bounds x="286.66" y="1642.67" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_EvaluarViabilidad" bpmnElement="EvaluarViabilidad"><dc:Bounds x="509.33" y="1642.67" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_GatewayViable" bpmnElement="GatewayViable"><dc:Bounds x="880.00" y="1645.33" width="72.00" height="72.00" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_NotificarNoViable" bpmnElement="NotificarNoViable"><dc:Bounds x="1173.33" y="1582.67" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_FinNoViable" bpmnElement="FinNoViable"><dc:Bounds x="1444.00" y="1594.67" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Propuesta" bpmnElement="Propuesta"><dc:Bounds x="1173.33" y="1702.67" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_EnviarPropuesta" bpmnElement="EnviarPropuesta"><dc:Bounds x="1396.00" y="1702.67" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Esperar" bpmnElement="Esperar"><dc:Bounds x="1618.67" y="1618.67" width="72.00" height="72.00" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Aceptar" bpmnElement="Aceptar"><dc:Bounds x="1764.00" y="1372.00" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Rechazar" bpmnElement="Rechazar"><dc:Bounds x="1853.33" y="1469.33" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Modificar" bpmnElement="Modificar"><dc:Bounds x="1764.00" y="1760.00" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Plazo" bpmnElement="Plazo"><dc:Bounds x="1764.00" y="1572.00" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Limite" bpmnElement="Limite"><dc:Bounds x="1981.33" y="1557.33" width="72.00" height="72.00" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Recordatorio" bpmnElement="Recordatorio"><dc:Bounds x="2193.33" y="1632.00" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Revisar" bpmnElement="Revisar"><dc:Bounds x="1942.66" y="1800.00" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Archivar" bpmnElement="Archivar"><dc:Bounds x="2193.33" y="1492.00" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_FinSinCurso" bpmnElement="FinSinCurso"><dc:Bounds x="2437.33" y="1504.00" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_HabilitarAcceso" bpmnElement="HabilitarAcceso"><dc:Bounds x="1942.66" y="1349.33" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Preparar" bpmnElement="Preparar" isExpanded="true"><dc:Bounds x="2181.33" y="1340.00" width="173.34" height="96.00" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_SubInicio" bpmnElement="SubInicio"><dc:Bounds x="100.00" y="1146.67" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_ParInicio" bpmnElement="ParInicio"><dc:Bounds x="325.33" y="1137.33" width="72.00" height="72.00" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Nomina" bpmnElement="Nomina"><dc:Bounds x="509.33" y="1030.67" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Lista" bpmnElement="Lista"><dc:Bounds x="988.00" y="1030.67" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Material" bpmnElement="Material"><dc:Bounds x="694.66" y="1126.67" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_EvaluarRecursos" bpmnElement="EvaluarRecursos"><dc:Bounds x="509.33" y="1290.67" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_OrInicio" bpmnElement="OrInicio"><dc:Bounds x="880.00" y="1325.33" width="72.00" height="72.00" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Aula" bpmnElement="Aula"><dc:Bounds x="1173.33" y="1222.67" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_CompAulaBound" bpmnElement="CompAulaBound"><dc:Bounds x="100.00" y="888.00" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_LiberarAula" bpmnElement="LiberarAula"><dc:Bounds x="52.00" y="1026.67" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Virtual" bpmnElement="Virtual"><dc:Bounds x="1173.33" y="1342.67" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_CompVirtualBound" bpmnElement="CompVirtualBound"><dc:Bounds x="100.00" y="629.33" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_LiberarVirtual" bpmnElement="LiberarVirtual"><dc:Bounds x="52.00" y="768.00" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Equipo" bpmnElement="Equipo"><dc:Bounds x="1173.33" y="1462.67" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_CompEquipoBound" bpmnElement="CompEquipoBound"><dc:Bounds x="100.00" y="370.67" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_LiberarEquipo" bpmnElement="LiberarEquipo"><dc:Bounds x="52.00" y="509.33" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_OrFin" bpmnElement="OrFin"><dc:Bounds x="1434.67" y="1314.67" width="72.00" height="72.00" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_ParFin" bpmnElement="ParFin"><dc:Bounds x="1618.67" y="1121.33" width="72.00" height="72.00" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_SubFin" bpmnElement="SubFin"><dc:Bounds x="1764.00" y="1130.67" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_SubCancelacion" bpmnElement="SubCancelacion" isExpanded="true"><dc:Bounds x="40.00" y="232.00" width="173.34" height="96.00" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_InicioCancelacion" bpmnElement="InicioCancelacion"><dc:Bounds x="100.00" y="136.00" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_CompensarAula" bpmnElement="CompensarAula"><dc:Bounds x="334.67" y="136.00" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_CompensarVirtual" bpmnElement="CompensarVirtual"><dc:Bounds x="557.33" y="136.00" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_CompensarEquipo" bpmnElement="CompensarEquipo"><dc:Bounds x="889.33" y="136.00" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_CambiarVariableCancelado" bpmnElement="CambiarVariableCancelado"><dc:Bounds x="1173.33" y="124.00" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_PausaVerificarCancelacion" bpmnElement="PausaVerificarCancelacion"><dc:Bounds x="1396.00" y="124.00" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_FinSubCancelacion" bpmnElement="FinSubCancelacion"><dc:Bounds x="1628.00" y="136.00" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_FinErrorAula" bpmnElement="FinErrorAula"><dc:Bounds x="100.00" y="40.00" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_BoundaryErrorPreparar" bpmnElement="BoundaryErrorPreparar"><dc:Bounds x="2437.33" y="1249.33" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_NotificarCierre" bpmnElement="NotificarCierre"><dc:Bounds x="2589.33" y="1237.33" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_FinCancelado" bpmnElement="FinCancelado"><dc:Bounds x="2860.00" y="1249.33" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Confirmar" bpmnElement="Confirmar"><dc:Bounds x="2589.33" y="1357.33" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_DefinirDocente" bpmnElement="DefinirDocente"><dc:Bounds x="2812.00" y="1357.33" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Fecha" bpmnElement="Fecha"><dc:Bounds x="3034.67" y="1369.33" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Dictar" bpmnElement="Dictar"><dc:Bounds x="3161.33" y="1357.33" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Informe" bpmnElement="Informe"><dc:Bounds x="3384.00" y="1357.33" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_EnviarInforme" bpmnElement="EnviarInforme"><dc:Bounds x="3606.66" y="1357.33" width="149.34" height="77.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Fin" bpmnElement="Fin"><dc:Bounds x="3829.33" y="1369.33" width="53.33" height="53.33" /></bpmndi:BPMNShape><bpmndi:BPMNShape id="DI_Gateway_Cancelado" bpmnElement="Gateway_Cancelado"><dc:Bounds x="2428.00" y="1352.00" width="72.00" height="72.00" /></bpmndi:BPMNShape><bpmndi:BPMNEdge id="DI_sc1" bpmnElement="sc1"><di:waypoint x="334.52" y="162.67" /><di:waypoint x="153.71" y="162.67" /><di:waypoint x="195.45" y="162.67" /><di:waypoint x="278.03" y="162.67" /><di:waypoint x="325.05" y="162.67" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_sc2" bpmnElement="sc2"><di:waypoint x="557.16" y="162.67" /><di:waypoint x="388.33" y="162.67" /><di:waypoint x="427.75" y="162.67" /><di:waypoint x="503.25" y="162.67" /><di:waypoint x="547.65" y="162.67" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_sc3" bpmnElement="sc3"><di:waypoint x="888.95" y="162.67" /><di:waypoint x="611.17" y="162.67" /><di:waypoint x="669.73" y="162.67" /><di:waypoint x="812.61" y="162.67" /><di:waypoint x="879.29" y="162.67" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_sc4" bpmnElement="sc4"><di:waypoint x="1173.16" y="162.67" /><di:waypoint x="943.17" y="162.67" /><di:waypoint x="990.05" y="162.67" /><di:waypoint x="1090.95" y="162.67" /><di:waypoint x="1163.56" y="162.67" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_sc5" bpmnElement="sc5"><di:waypoint x="1395.60" y="162.67" /><di:waypoint x="1323.20" y="162.67" /><di:waypoint x="1343.44" y="162.67" /><di:waypoint x="1365.52" y="162.67" /><di:waypoint x="1386.27" y="162.67" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_sc6" bpmnElement="sc6"><di:waypoint x="1628.00" y="162.67" /><di:waypoint x="1545.73" y="162.67" /><di:waypoint x="1570.80" y="162.67" /><di:waypoint x="1597.73" y="162.67" /><di:waypoint x="1618.40" y="162.67" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_s1" bpmnElement="s1"><di:waypoint x="325.12" y="1173.33" /><di:waypoint x="153.71" y="1173.33" /><di:waypoint x="192.71" y="1173.33" /><di:waypoint x="267.31" y="1173.33" /><di:waypoint x="315.31" y="1173.33" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_s2" bpmnElement="s2"><di:waypoint x="509.15" y="1104.08" /><di:waypoint x="386.21" y="1162.20" /><di:waypoint x="413.43" y="1149.33" /><di:waypoint x="459.72" y="1127.45" /><di:waypoint x="500.53" y="1108.16" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_s3" bpmnElement="s3"><di:waypoint x="987.69" y="1069.33" /><di:waypoint x="659.19" y="1069.33" /><di:waypoint x="745.48" y="1069.33" /><di:waypoint x="887.91" y="1069.33" /><di:waypoint x="978.05" y="1069.33" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_s4" bpmnElement="s4"><di:waypoint x="1629.47" y="1146.05" /><di:waypoint x="1137.76" y="1077.11" /><di:waypoint x="1280.96" y="1092.20" /><di:waypoint x="1582.67" y="1124.00" /><di:waypoint x="1582.67" y="1124.00" /><di:waypoint x="1582.67" y="1124.00" /><di:waypoint x="1602.00" y="1133.15" /><di:waypoint x="1620.53" y="1141.85" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_s5" bpmnElement="s5"><di:waypoint x="694.40" y="1166.79" /><di:waypoint x="396.88" y="1172.65" /><di:waypoint x="459.95" y="1171.41" /><di:waypoint x="596.20" y="1168.72" /><di:waypoint x="684.91" y="1166.97" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_s6" bpmnElement="s6"><di:waypoint x="1618.40" y="1157.33" /><di:waypoint x="844.01" y="1163.32" /><di:waypoint x="930.12" y="1160.95" /><di:waypoint x="1061.33" y="1157.33" /><di:waypoint x="1061.33" y="1157.33" /><di:waypoint x="1061.33" y="1157.33" /><di:waypoint x="1061.33" y="1157.33" /><di:waypoint x="1472.00" y="1157.33" /><di:waypoint x="1472.00" y="1157.33" /><di:waypoint x="1555.07" y="1157.33" /><di:waypoint x="1608.67" y="1157.33" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_s7" bpmnElement="s7"><di:waypoint x="527.96" y="1290.55" /><di:waypoint x="382.97" y="1187.73" /><di:waypoint x="413.84" y="1209.61" /><di:waypoint x="473.88" y="1252.19" /><di:waypoint x="520.09" y="1284.96" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_s8" bpmnElement="s8"><di:waypoint x="882.73" y="1358.23" /><di:waypoint x="658.83" y="1336.48" /><di:waypoint x="724.87" y="1342.89" /><di:waypoint x="819.45" y="1352.08" /><di:waypoint x="873.19" y="1357.31" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_or0" bpmnElement="or0"><di:waypoint x="1173.24" y="1282.53" /><di:waypoint x="943.24" y="1352.04" /><di:waypoint x="963.41" y="1344.81" /><di:waypoint x="988.00" y="1336.00" /><di:waypoint x="988.00" y="1336.00" /><di:waypoint x="988.00" y="1336.00" /><di:waypoint x="1088.43" y="1307.01" /><di:waypoint x="1164.13" y="1285.16" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_or1" bpmnElement="or1"><di:waypoint x="1172.83" y="1376.85" /><di:waypoint x="950.12" y="1363.32" /><di:waypoint x="999.37" y="1366.32" /><di:waypoint x="1094.07" y="1372.07" /><di:waypoint x="1163.24" y="1376.27" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_or2" bpmnElement="or2"><di:waypoint x="1173.23" y="1470.12" /><di:waypoint x="942.09" y="1371.85" /><di:waypoint x="988.67" y="1391.65" /><di:waypoint x="1091.21" y="1435.25" /><di:waypoint x="1164.45" y="1466.39" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_oj0" bpmnElement="oj0"><di:waypoint x="1444.27" y="1340.49" /><di:waypoint x="1323.20" y="1291.33" /><di:waypoint x="1361.21" y="1306.76" /><di:waypoint x="1405.73" y="1324.83" /><di:waypoint x="1435.47" y="1336.93" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_oj1" bpmnElement="oj1"><di:waypoint x="1438.80" y="1354.92" /><di:waypoint x="1323.20" y="1371.04" /><di:waypoint x="1358.64" y="1366.09" /><di:waypoint x="1399.73" y="1360.37" /><di:waypoint x="1429.33" y="1356.25" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_oj2" bpmnElement="oj2"><di:waypoint x="1448.40" y="1364.99" /><di:waypoint x="1305.99" y="1462.53" /><di:waypoint x="1349.13" y="1432.99" /><di:waypoint x="1406.67" y="1393.56" /><di:waypoint x="1440.67" y="1370.27" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_s9" bpmnElement="s9"><di:waypoint x="1636.13" y="1175.61" /><di:waypoint x="1489.07" y="1332.48" /><di:waypoint x="1521.60" y="1297.79" /><di:waypoint x="1592.53" y="1222.12" /><di:waypoint x="1629.73" y="1182.56" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_s10" bpmnElement="s10"><di:waypoint x="1763.73" y="1157.33" /><di:waypoint x="1690.67" y="1157.33" /><di:waypoint x="1710.13" y="1157.33" /><di:waypoint x="1734.40" y="1157.33" /><di:waypoint x="1753.87" y="1157.33" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f1" bpmnElement="f1"><di:waypoint x="286.65" y="1681.33" /><di:waypoint x="153.71" y="1681.33" /><di:waypoint x="183.33" y="1681.33" /><di:waypoint x="233.49" y="1681.33" /><di:waypoint x="276.93" y="1681.33" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f2" bpmnElement="f2"><di:waypoint x="508.99" y="1681.33" /><di:waypoint x="436.53" y="1681.33" /><di:waypoint x="456.77" y="1681.33" /><di:waypoint x="478.85" y="1681.33" /><di:waypoint x="499.57" y="1681.33" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f3" bpmnElement="f3"><di:waypoint x="879.76" y="1681.33" /><di:waypoint x="658.83" y="1681.33" /><di:waypoint x="723.61" y="1681.33" /><di:waypoint x="815.89" y="1681.33" /><di:waypoint x="870.09" y="1681.33" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_viable" bpmnElement="f_viable"><di:waypoint x="1173.24" y="1730.36" /><di:waypoint x="944.05" y="1689.40" /><di:waypoint x="964.07" y="1695.44" /><di:waypoint x="988.00" y="1702.67" /><di:waypoint x="988.00" y="1702.67" /><di:waypoint x="988.00" y="1702.67" /><di:waypoint x="1088.03" y="1717.61" /><di:waypoint x="1163.67" y="1728.93" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_noviable" bpmnElement="f_noviable"><di:waypoint x="1173.27" y="1634.71" /><di:waypoint x="947.15" y="1675.91" /><di:waypoint x="995.63" y="1667.07" /><di:waypoint x="1093.28" y="1649.28" /><di:waypoint x="1163.92" y="1636.41" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f4" bpmnElement="f4"><di:waypoint x="1443.73" y="1621.33" /><di:waypoint x="1323.20" y="1621.33" /><di:waypoint x="1360.67" y="1621.33" /><di:waypoint x="1404.40" y="1621.33" /><di:waypoint x="1434.27" y="1621.33" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f5" bpmnElement="f5"><di:waypoint x="1395.60" y="1741.33" /><di:waypoint x="1323.20" y="1741.33" /><di:waypoint x="1343.44" y="1741.33" /><di:waypoint x="1365.52" y="1741.33" /><di:waypoint x="1386.27" y="1741.33" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f6" bpmnElement="f6"><di:waypoint x="1629.73" y="1665.97" /><di:waypoint x="1545.73" y="1706.08" /><di:waypoint x="1572.00" y="1693.53" /><di:waypoint x="1600.27" y="1680.05" /><di:waypoint x="1621.20" y="1670.04" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_w0" bpmnElement="w0"><di:waypoint x="1771.87" y="1417.61" /><di:waypoint x="1665.47" y="1629.31" /><di:waypoint x="1684.80" y="1578.00" /><di:waypoint x="1726.67" y="1466.67" /><di:waypoint x="1726.67" y="1466.67" /><di:waypoint x="1726.67" y="1466.67" /><di:waypoint x="1747.87" y="1443.71" /><di:waypoint x="1765.60" y="1424.48" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_w1" bpmnElement="w1"><di:waypoint x="1855.47" y="1507.07" /><di:waypoint x="1673.87" y="1637.49" /><di:waypoint x="1704.53" y="1607.96" /><di:waypoint x="1764.00" y="1550.67" /><di:waypoint x="1764.00" y="1550.67" /><di:waypoint x="1764.00" y="1550.67" /><di:waypoint x="1812.80" y="1527.39" /><di:waypoint x="1846.80" y="1511.21" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_w2" bpmnElement="w2"><di:waypoint x="1770.53" y="1769.07" /><di:waypoint x="1673.07" y="1672.41" /><di:waypoint x="1694.00" y="1694.12" /><di:waypoint x="1726.67" y="1728.00" /><di:waypoint x="1726.67" y="1728.00" /><di:waypoint x="1726.67" y="1728.00" /><di:waypoint x="1746.13" y="1746.21" /><di:waypoint x="1763.33" y="1762.34" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_w3" bpmnElement="w3"><di:waypoint x="1765.47" y="1608.68" /><di:waypoint x="1680.40" y="1644.40" /><di:waypoint x="1701.87" y="1635.41" /><di:waypoint x="1733.07" y="1622.32" /><di:waypoint x="1756.53" y="1612.43" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_mod" bpmnElement="f_mod"><di:waypoint x="1942.27" y="1821.55" /><di:waypoint x="1816.80" y="1792.43" /><di:waypoint x="1844.80" y="1798.92" /><di:waypoint x="1891.73" y="1809.81" /><di:waypoint x="1932.93" y="1819.40" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_rev" bpmnElement="f_rev"><di:waypoint x="1545.73" y="1764.89" /><di:waypoint x="1942.40" y="1837.50" /><di:waypoint x="1868.00" y="1836.32" /><di:waypoint x="1764.00" y="1834.67" /><di:waypoint x="1764.00" y="1834.67" /><di:waypoint x="1764.00" y="1834.67" /><di:waypoint x="1641.33" y="1795.45" /><di:waypoint x="1554.93" y="1767.85" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_plazo" bpmnElement="f_plazo"><di:waypoint x="1981.87" y="1594.15" /><di:waypoint x="1817.73" y="1598.05" /><di:waypoint x="1855.47" y="1597.16" /><di:waypoint x="1926.40" y="1595.47" /><di:waypoint x="1972.40" y="1594.37" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_rec_no" bpmnElement="f_rec_no"><di:waypoint x="2193.07" y="1647.69" /><di:waypoint x="2045.20" y="1601.61" /><di:waypoint x="2078.00" y="1611.84" /><di:waypoint x="2135.33" y="1629.73" /><di:waypoint x="2183.47" y="1644.73" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_rec_loop" bpmnElement="f_rec_loop"><di:waypoint x="1690.13" y="1655.56" /><di:waypoint x="2193.07" y="1668.73" /><di:waypoint x="2064.67" y="1665.37" /><di:waypoint x="1803.20" y="1658.52" /><di:waypoint x="1699.60" y="1655.81" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_rec_si" bpmnElement="f_rec_si"><di:waypoint x="2192.80" y="1549.32" /><di:waypoint x="2046.67" y="1586.27" /><di:waypoint x="2079.60" y="1577.92" /><di:waypoint x="2136.00" y="1563.67" /><di:waypoint x="2183.47" y="1551.68" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_rech" bpmnElement="f_rech"><di:waypoint x="2193.33" y="1524.07" /><di:waypoint x="1906.67" y="1498.28" /><di:waypoint x="1962.00" y="1503.25" /><di:waypoint x="2095.87" y="1515.29" /><di:waypoint x="2183.87" y="1523.21" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_arch" bpmnElement="f_arch"><di:waypoint x="2436.93" y="1530.67" /><di:waypoint x="2342.93" y="1530.67" /><di:waypoint x="2371.87" y="1530.67" /><di:waypoint x="2403.73" y="1530.67" /><di:waypoint x="2427.33" y="1530.67" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_acep" bpmnElement="f_acep"><di:waypoint x="1942.40" y="1391.51" /><di:waypoint x="1817.73" y="1397.44" /><di:waypoint x="1845.73" y="1396.11" /><di:waypoint x="1891.87" y="1393.91" /><di:waypoint x="1932.67" y="1391.97" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_hab" bpmnElement="f_hab"><di:waypoint x="2181.20" y="1388.00" /><di:waypoint x="2092.13" y="1388.00" /><di:waypoint x="2117.07" y="1388.00" /><di:waypoint x="2145.20" y="1388.00" /><di:waypoint x="2171.60" y="1388.00" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_prep" bpmnElement="f_prep"><di:waypoint x="2427.60" y="1388.00" /><di:waypoint x="2354.67" y="1388.00" /><di:waypoint x="2376.53" y="1388.00" /><di:waypoint x="2399.20" y="1388.00" /><di:waypoint x="2418.13" y="1388.00" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_prep_si" bpmnElement="f_prep_si"><di:waypoint x="2594.53" y="1314.71" /><di:waypoint x="2487.60" y="1375.37" /><di:waypoint x="2511.47" y="1361.81" /><di:waypoint x="2550.80" y="1339.52" /><di:waypoint x="2586.13" y="1319.47" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_prep_no" bpmnElement="f_prep_no"><di:waypoint x="2589.20" y="1393.03" /><di:waypoint x="2498.80" y="1389.36" /><di:waypoint x="2521.07" y="1390.25" /><di:waypoint x="2551.20" y="1391.48" /><di:waypoint x="2579.73" y="1392.64" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_err_prep" bpmnElement="f_err_prep"><di:waypoint x="2588.93" y="1276.00" /><di:waypoint x="2490.67" y="1276.00" /><di:waypoint x="2513.33" y="1276.00" /><di:waypoint x="2547.47" y="1276.00" /><di:waypoint x="2579.47" y="1276.00" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_not_cierre" bpmnElement="f_not_cierre"><di:waypoint x="2859.73" y="1276.00" /><di:waypoint x="2739.20" y="1276.00" /><di:waypoint x="2776.67" y="1276.00" /><di:waypoint x="2820.40" y="1276.00" /><di:waypoint x="2850.27" y="1276.00" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_conf" bpmnElement="f_conf"><di:waypoint x="2811.60" y="1396.00" /><di:waypoint x="2739.20" y="1396.00" /><di:waypoint x="2759.47" y="1396.00" /><di:waypoint x="2781.47" y="1396.00" /><di:waypoint x="2802.27" y="1396.00" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_def_doc" bpmnElement="f_def_doc"><di:waypoint x="3034.67" y="1396.00" /><di:waypoint x="2961.47" y="1396.00" /><di:waypoint x="2983.47" y="1396.00" /><di:waypoint x="3006.67" y="1396.00" /><di:waypoint x="3024.93" y="1396.00" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_fecha" bpmnElement="f_fecha"><di:waypoint x="3161.20" y="1396.00" /><di:waypoint x="3088.00" y="1396.00" /><di:waypoint x="3104.93" y="1396.00" /><di:waypoint x="3128.27" y="1396.00" /><di:waypoint x="3151.33" y="1396.00" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_dictar" bpmnElement="f_dictar"><di:waypoint x="3383.60" y="1396.00" /><di:waypoint x="3311.20" y="1396.00" /><di:waypoint x="3331.47" y="1396.00" /><di:waypoint x="3353.47" y="1396.00" /><di:waypoint x="3374.27" y="1396.00" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_inf" bpmnElement="f_inf"><di:waypoint x="3606.27" y="1396.00" /><di:waypoint x="3533.87" y="1396.00" /><di:waypoint x="3554.13" y="1396.00" /><di:waypoint x="3576.13" y="1396.00" /><di:waypoint x="3596.93" y="1396.00" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_f_fin" bpmnElement="f_fin"><di:waypoint x="3829.33" y="1396.00" /><di:waypoint x="3756.13" y="1396.00" /><di:waypoint x="3778.13" y="1396.00" /><di:waypoint x="3801.33" y="1396.00" /><di:waypoint x="3819.60" y="1396.00" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_AssocAula" bpmnElement="AssocAula"><di:waypoint x="126.67" y="941.55" /><di:waypoint x="126.67" y="953.48" /><di:waypoint x="126.67" y="964.89" /><di:waypoint x="126.67" y="964.89" /><di:waypoint x="126.67" y="964.89" /><di:waypoint x="126.67" y="1015.11" /><di:waypoint x="126.67" y="1015.11" /><di:waypoint x="126.67" y="1015.11" /><di:waypoint x="126.67" y="1019.77" /><di:waypoint x="126.67" y="1026.25" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_AssocVirtual" bpmnElement="AssocVirtual"><di:waypoint x="126.67" y="682.88" /><di:waypoint x="126.67" y="694.81" /><di:waypoint x="126.67" y="706.23" /><di:waypoint x="126.67" y="706.23" /><di:waypoint x="126.67" y="706.23" /><di:waypoint x="126.67" y="756.44" /><di:waypoint x="126.67" y="756.44" /><di:waypoint x="126.67" y="756.44" /><di:waypoint x="126.67" y="761.11" /><di:waypoint x="126.67" y="767.59" /></bpmndi:BPMNEdge><bpmndi:BPMNEdge id="DI_AssocEquipo" bpmnElement="AssocEquipo"><di:waypoint x="126.67" y="424.27" /><di:waypoint x="126.67" y="436.13" /><di:waypoint x="126.67" y="447.60" /><di:waypoint x="126.67" y="447.60" /><di:waypoint x="126.67" y="447.60" /><di:waypoint x="126.67" y="497.73" /><di:waypoint x="126.67" y="497.73" /><di:waypoint x="126.67" y="497.73" /><di:waypoint x="126.67" y="502.40" /><di:waypoint x="126.67" y="508.93" /></bpmndi:BPMNEdge></bpmndi:BPMNPlane></bpmndi:BPMNDiagram></bpmn:definitions>
